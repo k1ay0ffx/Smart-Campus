@@ -1,0 +1,632 @@
+diff --git a/sm-original/Smart-Campus-main/src/AvailabilityChecker.tsx b/Smart-Campus-main/src/AvailabilityChecker.tsx
+index b69742e..1ed1b79 100644
+--- a/sm-original/Smart-Campus-main/src/AvailabilityChecker.tsx
++++ b/Smart-Campus-main/src/AvailabilityChecker.tsx
+@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
+ import type { Room } from './data';
+ import type { CheckResult } from './availability';
+ import { checkAvailability, timeToMinutes, minutesToLabel } from './availability';
++import { ExplainAvailability } from './ExplainAvailability';
+ 
+ interface AvailabilityCheckerProps {
+   room: Room;
+@@ -84,6 +85,8 @@ export function AvailabilityChecker({ room, currentTime }: AvailabilityCheckerPr
+         </div>
+       )}
+ 
++      {result && <ExplainAvailability room={room} startTime={startTime} endTime={endTime} result={result} />}
++
+       {room.bookings.length > 0 && (
+         <div className="existing-bookings">
+           <h4>Existing Bookings</h4>
+diff --git a/Smart-Campus-main/src/ExplainAvailability.tsx b/Smart-Campus-main/src/ExplainAvailability.tsx
+new file mode 100644
+index 0000000..81b9d3e
+--- /dev/null
++++ b/Smart-Campus-main/src/ExplainAvailability.tsx
+@@ -0,0 +1,50 @@
++import { useState, useEffect, useRef } from 'react';
++import type { Room } from './data';
++import type { CheckResult } from './availability';
++import type { ExplainResult } from './explain';
++import { buildExplainInput, explainAvailability } from './explain';
++
++interface ExplainAvailabilityProps {
++  room: Room;
++  startTime: string;
++  endTime: string;
++  result: CheckResult;
++}
++
++export function ExplainAvailability({ room, startTime, endTime, result }: ExplainAvailabilityProps) {
++  const [loading, setLoading] = useState(false);
++  const [explained, setExplained] = useState<ExplainResult | null>(null);
++  const requestId = useRef(0);
++
++  // A new deterministic result invalidates any previous or in-flight explanation.
++  useEffect(() => {
++    requestId.current += 1;
++    setLoading(false);
++    setExplained(null);
++  }, [result]);
++
++  const handleExplain = async () => {
++    const id = ++requestId.current;
++    setLoading(true);
++    const res = await explainAvailability(buildExplainInput(room, startTime, endTime, result));
++    if (id !== requestId.current) return;
++    setExplained(res);
++    setLoading(false);
++  };
++
++  return (
++    <div className="explain-section">
++      {!explained && (
++        <button className="btn-explain" onClick={handleExplain} disabled={loading}>
++          {loading ? 'Explaining…' : 'Explain availability'}
++        </button>
++      )}
++      {explained && (
++        <div className="explain-panel" role="note">
++          <p className="explain-label">AI-generated explanation — not a confirmed booking status</p>
++          <p className="explain-text">{explained.explanation}</p>
++        </div>
++      )}
++    </div>
++  );
++}
+diff --git a/sm-original/Smart-Campus-main/src/availability.ts b/Smart-Campus-main/src/availability.ts
+index 67e9f2e..d9d220d 100644
+--- a/sm-original/Smart-Campus-main/src/availability.ts
++++ b/Smart-Campus-main/src/availability.ts
+@@ -1,8 +1,19 @@
+ import type { Room } from './data';
+ 
++export type ReasonCode =
++  | 'AVAILABLE'
++  | 'INVALID_INPUT'
++  | 'OUT_OF_DAY'
++  | 'START_NOT_BEFORE_END'
++  | 'PAST_TIME'
++  | 'TOO_LONG'
++  | 'BLOCKED'
++  | 'OVERLAP';
++
+ export interface CheckResult {
+   available: boolean;
+   reason: string;
++  code: ReasonCode;
+ }
+ 
+ export function minutesToLabel(min: number): string {
+@@ -27,27 +38,27 @@ export function checkAvailability(
+   currentTime: number,
+ ): CheckResult {
+   if (isNaN(start) || isNaN(end)) {
+-    return { available: false, reason: 'Please enter a valid start and end time.' };
++    return { available: false, code: 'INVALID_INPUT', reason: 'Please enter a valid start and end time.' };
+   }
+ 
+   if (start < 0 || end > 1440) {
+-    return { available: false, reason: 'Times must be within the same day (00:00–11:59 PM).' };
++    return { available: false, code: 'OUT_OF_DAY', reason: 'Times must be within the same day (00:00–11:59 PM).' };
+   }
+ 
+   if (start >= end) {
+-    return { available: false, reason: 'Start time must be before end time.' };
++    return { available: false, code: 'START_NOT_BEFORE_END', reason: 'Start time must be before end time.' };
+   }
+ 
+   if (start <= currentTime) {
+-    return { available: false, reason: `Start time must be after the current time (${minutesToLabel(currentTime)}).` };
++    return { available: false, code: 'PAST_TIME', reason: `Start time must be after the current time (${minutesToLabel(currentTime)}).` };
+   }
+ 
+   if (end - start > 120) {
+-    return { available: false, reason: 'Bookings cannot be longer than 120 minutes.' };
++    return { available: false, code: 'TOO_LONG', reason: 'Bookings cannot be longer than 120 minutes.' };
+   }
+ 
+   if (room.blocked) {
+-    return { available: false, reason: 'This room is currently blocked and unavailable for booking.' };
++    return { available: false, code: 'BLOCKED', reason: 'This room is currently blocked and unavailable for booking.' };
+   }
+ 
+   for (const b of room.bookings) {
+@@ -55,10 +66,11 @@ export function checkAvailability(
+     if (overlaps) {
+       return {
+         available: false,
++        code: 'OVERLAP',
+         reason: `Overlaps an existing booking (${minutesToLabel(b.start)}–${minutesToLabel(b.end)}). Touching endpoints are allowed.`,
+       };
+     }
+   }
+ 
+-  return { available: true, reason: `Available from ${minutesToLabel(start)} to ${minutesToLabel(end)} (${end - start} min).` };
++  return { available: true, code: 'AVAILABLE', reason: `Available from ${minutesToLabel(start)} to ${minutesToLabel(end)} (${end - start} min).` };
+ }
+diff --git a/Smart-Campus-main/src/explain.test.ts b/Smart-Campus-main/src/explain.test.ts
+new file mode 100644
+index 0000000..d6e01b6
+--- /dev/null
++++ b/Smart-Campus-main/src/explain.test.ts
+@@ -0,0 +1,234 @@
++import { describe, it, expect } from 'vitest';
++import { rooms } from './data';
++import type { Room } from './data';
++import { checkAvailability } from './availability';
++import type { ReasonCode } from './availability';
++import type { ExplainInput } from './explain';
++import {
++  buildExplainInput,
++  explainAvailability,
++  fallbackExplanation,
++  mockAdapter,
++  validateExplainInput,
++  validateExplainOutput,
++  MAX_EXPLANATION_LENGTH,
++} from './explain';
++
++const CURRENT_TIME = 600;
++const roomA101 = rooms.find((r) => r.id === '1')!; // bookings [540,600], [780,870]
++const blockedRoom = rooms.find((r) => r.id === '3')!;
++const cleanRoom = rooms.find((r) => r.id === '7')!;
++
++const validInput: ExplainInput = {
++  roomLabel: 'C-001',
++  start: '10:30',
++  end: '11:30',
++  isAvailable: true,
++  reasonCode: 'AVAILABLE',
++};
++
++function explainFor(room: Room, start: number, end: number, startStr: string, endStr: string) {
++  const result = checkAvailability(room, start, end, CURRENT_TIME);
++  return { result, input: buildExplainInput(room, startStr, endStr, result) };
++}
++
++describe('explain — reason codes come from the deterministic checker', () => {
++  it('available', async () => {
++    const { result, input } = explainFor(cleanRoom, 630, 690, '10:30', '11:30');
++    expect(result.available).toBe(true);
++    expect(input).toMatchObject({ isAvailable: true, reasonCode: 'AVAILABLE' });
++    const out = await explainAvailability(input);
++    expect(out.source).toBe('adapter');
++    expect(out.explanation).toContain('C-001');
++    expect(out.explanation).toMatch(/free/i);
++  });
++
++  it('overlap', async () => {
++    const { result, input } = explainFor(roomA101, 800, 840, '13:20', '14:00');
++    expect(result.available).toBe(false);
++    expect(input).toMatchObject({ isAvailable: false, reasonCode: 'OVERLAP' });
++    const out = await explainAvailability(input);
++    expect(out.explanation).toMatch(/overlaps an existing booking/i);
++  });
++
++  it('blocked room', async () => {
++    const { input } = explainFor(blockedRoom, 610, 670, '10:10', '11:10');
++    expect(input).toMatchObject({ isAvailable: false, reasonCode: 'BLOCKED' });
++    const out = await explainAvailability(input);
++    expect(out.explanation).toMatch(/blocked/i);
++  });
++
++  it('invalid time (NaN)', async () => {
++    const { input } = explainFor(cleanRoom, NaN, NaN, '10:30', '11:30');
++    expect(input.reasonCode).toBe('INVALID_INPUT');
++    const out = await explainAvailability(input);
++    expect(out.explanation).toMatch(/could not be understood/i);
++  });
++
++  it('past time', async () => {
++    const { input } = explainFor(roomA101, 580, 620, '09:40', '10:20');
++    expect(input).toMatchObject({ isAvailable: false, reasonCode: 'PAST_TIME' });
++    const out = await explainAvailability(input);
++    expect(out.explanation).toMatch(/current time/i);
++  });
++
++  it('does not change the deterministic decision', async () => {
++    const before = checkAvailability(roomA101, 800, 840, CURRENT_TIME);
++    const { input } = explainFor(roomA101, 800, 840, '13:20', '14:00');
++    await explainAvailability(input, { adapter: async () => ({ explanation: 'Yes, it is available.' }) });
++    expect(checkAvailability(roomA101, 800, 840, CURRENT_TIME)).toEqual(before);
++    expect(input.isAvailable).toBe(false);
++  });
++});
++
++describe('explain — input validation', () => {
++  it('accepts well-formed input', () => {
++    expect(validateExplainInput(validInput)).toBeNull();
++  });
++
++  it('empty input falls back to the deterministic text without calling the adapter', async () => {
++    let called = false;
++    const adapter = async () => { called = true; return { explanation: 'x' }; };
++    for (const bad of [null, undefined, {}, { ...validInput, roomLabel: '   ' }, { ...validInput, start: '' }]) {
++      expect(validateExplainInput(bad)).not.toBeNull();
++      const out = await explainAvailability(bad, { adapter });
++      expect(out.source).toBe('fallback');
++      expect(out.explanation.length).toBeGreaterThan(0);
++    }
++    expect(called).toBe(false);
++  });
++
++  it('long input is rejected and falls back by reasonCode', async () => {
++    const long = { ...validInput, reasonCode: 'BLOCKED' as const, isAvailable: false, roomLabel: 'A'.repeat(500) };
++    expect(validateExplainInput(long)).toMatch(/too long/);
++    const out = await explainAvailability(long);
++    expect(out).toEqual({ explanation: fallbackExplanation('BLOCKED'), source: 'fallback' });
++  });
++
++  it('rejects malformed times, unknown codes and inconsistent isAvailable', () => {
++    expect(validateExplainInput({ ...validInput, start: '25:99' })).toMatch(/malformed/);
++    expect(validateExplainInput({ ...validInput, roomLabel: '<script>' })).toMatch(/malformed/);
++    expect(validateExplainInput({ ...validInput, reasonCode: 'NOPE' })).toMatch(/unknown/);
++    expect(validateExplainInput({ ...validInput, isAvailable: false })).toMatch(/does not match/);
++  });
++});
++
++describe('explain — output validation', () => {
++  it('accepts a short explanation of up to 2 sentences', () => {
++    expect(validateExplainOutput({ explanation: ' One. Two. ' }, 'AVAILABLE')).toBe('One. Two.');
++  });
++
++  it('rejects non-string, empty, >2 sentences and over-long output', () => {
++    expect(validateExplainOutput({ explanation: 42 }, 'AVAILABLE')).toBeNull();
++    expect(validateExplainOutput({ explanation: '  ' }, 'AVAILABLE')).toBeNull();
++    expect(validateExplainOutput('plain string', 'AVAILABLE')).toBeNull();
++    expect(validateExplainOutput({ explanation: 'One. Two. Three.' }, 'AVAILABLE')).toBeNull();
++    expect(validateExplainOutput({ explanation: 'a'.repeat(MAX_EXPLANATION_LENGTH + 1) }, 'AVAILABLE')).toBeNull();
++  });
++
++  it('invalid adapter output falls back', async () => {
++    const out = await explainAvailability(validInput, { adapter: async () => ({ explanation: 'One. Two. Three.' }) });
++    expect(out).toEqual({ explanation: fallbackExplanation('AVAILABLE'), source: 'fallback' });
++  });
++
++  it('every mock explanation passes output validation', async () => {
++    const codes = ['AVAILABLE', 'INVALID_INPUT', 'OUT_OF_DAY', 'START_NOT_BEFORE_END', 'PAST_TIME', 'TOO_LONG', 'BLOCKED', 'OVERLAP'] as const;
++    for (const reasonCode of codes) {
++      const input = { ...validInput, reasonCode, isAvailable: reasonCode === 'AVAILABLE', roomLabel: 'A'.repeat(40) };
++      expect(validateExplainOutput(await mockAdapter(input), reasonCode)).not.toBeNull();
++      expect(validateExplainOutput({ explanation: fallbackExplanation(reasonCode) }, reasonCode)).not.toBeNull();
++    }
++  });
++});
++
++describe('explain — contradiction check', () => {
++  it('rejects text that says unavailable/blocked/overlap for an AVAILABLE decision', () => {
++    for (const text of [
++      'The room is blocked.',
++      'This slot overlaps another booking.',
++      'The room is unavailable.',
++      'The room is not available.',
++      'The room cannot be booked.',
++    ]) {
++      expect(validateExplainOutput({ explanation: text }, 'AVAILABLE')).toBeNull();
++    }
++    expect(validateExplainOutput({ explanation: 'The room is free for that slot.' }, 'AVAILABLE')).not.toBeNull();
++  });
++
++  it('rejects text that says free/available/open/can be booked for every non-AVAILABLE code', () => {
++    const codes = ['INVALID_INPUT', 'OUT_OF_DAY', 'START_NOT_BEFORE_END', 'PAST_TIME', 'TOO_LONG', 'BLOCKED', 'OVERLAP'] as const;
++    for (const code of codes) {
++      for (const text of ['The room is available.', 'The room is free.', 'The room is open.', 'It can be booked.']) {
++        expect(validateExplainOutput({ explanation: text }, code)).toBeNull();
++      }
++      expect(validateExplainOutput({ explanation: 'The room is not available.' }, code)).not.toBeNull();
++    }
++  });
++
++  it('a contradicting adapter output for BLOCKED falls back to the deterministic text', async () => {
++    const blocked: ExplainInput = { ...validInput, isAvailable: false, reasonCode: 'BLOCKED' };
++    const out = await explainAvailability(blocked, { adapter: async () => ({ explanation: 'The room is available.' }) });
++    expect(out).toEqual({ explanation: fallbackExplanation('BLOCKED'), source: 'fallback' });
++  });
++
++  it('a contradicting adapter output for AVAILABLE falls back to the deterministic text', async () => {
++    const out = await explainAvailability(validInput, { adapter: async () => ({ explanation: 'The room is blocked.' }) });
++    expect(out).toEqual({ explanation: fallbackExplanation('AVAILABLE'), source: 'fallback' });
++  });
++
++  it('mockAdapter output is accepted (source === adapter) for every ReasonCode', async () => {
++    const codes: ReasonCode[] = ['AVAILABLE', 'INVALID_INPUT', 'OUT_OF_DAY', 'START_NOT_BEFORE_END', 'PAST_TIME', 'TOO_LONG', 'BLOCKED', 'OVERLAP'];
++    for (const reasonCode of codes) {
++      const input: ExplainInput = { ...validInput, reasonCode, isAvailable: reasonCode === 'AVAILABLE' };
++      const out = await explainAvailability(input);
++      expect(out.source, reasonCode).toBe('adapter');
++    }
++  });
++});
++
++describe('explain — adapter failure and timeout', () => {
++  const overlapInput: ExplainInput = { ...validInput, isAvailable: false, reasonCode: 'OVERLAP' };
++
++  it('falls back when the adapter rejects', async () => {
++    const out = await explainAvailability(overlapInput, { adapter: async () => { throw new Error('boom'); } });
++    expect(out).toEqual({ explanation: fallbackExplanation('OVERLAP'), source: 'fallback' });
++  });
++
++  it('falls back when the adapter throws synchronously', async () => {
++    const adapter = (() => { throw new Error('sync boom'); }) as never;
++    const out = await explainAvailability(overlapInput, { adapter });
++    expect(out.source).toBe('fallback');
++  });
++
++  it('falls back when the adapter times out', async () => {
++    const never = () => new Promise<never>(() => {});
++    const started = Date.now();
++    const out = await explainAvailability(overlapInput, { adapter: never, timeoutMs: 20 });
++    expect(out).toEqual({ explanation: fallbackExplanation('OVERLAP'), source: 'fallback' });
++    expect(Date.now() - started).toBeLessThan(1000);
++  });
++
++  it('aborts the adapter signal on timeout and returns the fallback', async () => {
++    let seen: AbortSignal | undefined;
++    const adapter = (_input: ExplainInput, signal?: AbortSignal) => {
++      seen = signal;
++      return new Promise<never>(() => {});
++    };
++    const out = await explainAvailability(overlapInput, { adapter, timeoutMs: 20 });
++    expect(seen).toBeDefined();
++    expect(seen!.aborted).toBe(true);
++    expect(out).toEqual({ explanation: fallbackExplanation('OVERLAP'), source: 'fallback' });
++  });
++
++  it('does not abort the signal on a fast success', async () => {
++    let seen: AbortSignal | undefined;
++    const adapter = async (input: ExplainInput, signal?: AbortSignal) => {
++      seen = signal;
++      return mockAdapter(input);
++    };
++    const out = await explainAvailability(overlapInput, { adapter, timeoutMs: 1000 });
++    expect(seen).toBeDefined();
++    expect(seen!.aborted).toBe(false);
++    expect(out.source).toBe('adapter');
++  });
++});
+diff --git a/Smart-Campus-main/src/explain.ts b/Smart-Campus-main/src/explain.ts
+new file mode 100644
+index 0000000..7065308
+--- /dev/null
++++ b/Smart-Campus-main/src/explain.ts
+@@ -0,0 +1,190 @@
++import type { Room } from './data';
++import type { CheckResult, ReasonCode } from './availability';
++
++/**
++ * Optional "Explain availability" feature.
++ *
++ * The deterministic `checkAvailability` is the only source of truth for
++ * availability. Everything here only produces a short human-readable text
++ * for a decision that has ALREADY been made; no function in this module
++ * can change `isAvailable` or `reasonCode`.
++ *
++ * A real LLM adapter must live on a server (the API key must never reach the
++ * client bundle). Client code would plug in an adapter that calls that
++ * server endpoint; it must satisfy `ExplainAdapter` and is still subject to
++ * the same output validation, timeout and fallback below.
++ */
++
++export interface ExplainInput {
++  roomLabel: string;
++  start: string; // "HH:MM"
++  end: string; // "HH:MM"
++  isAvailable: boolean;
++  reasonCode: ReasonCode;
++}
++
++export interface ExplainOutput {
++  explanation: string;
++}
++
++/** `signal` is aborted on timeout/error; a real adapter should pass it to `fetch` to cancel the request. */
++export type ExplainAdapter = (input: ExplainInput, signal?: AbortSignal) => Promise<unknown>;
++
++export interface ExplainResult {
++  explanation: string;
++  source: 'adapter' | 'fallback';
++}
++
++export const MAX_LABEL_LENGTH = 40;
++export const MAX_TIME_LENGTH = 5;
++export const MAX_EXPLANATION_LENGTH = 250;
++export const MAX_SENTENCES = 2;
++export const DEFAULT_TIMEOUT_MS = 3000;
++
++const REASON_CODES: readonly ReasonCode[] = [
++  'AVAILABLE',
++  'INVALID_INPUT',
++  'OUT_OF_DAY',
++  'START_NOT_BEFORE_END',
++  'PAST_TIME',
++  'TOO_LONG',
++  'BLOCKED',
++  'OVERLAP',
++];
++
++const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9 -]*$/;
++const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
++
++function isReasonCode(value: unknown): value is ReasonCode {
++  return typeof value === 'string' && (REASON_CODES as readonly string[]).includes(value);
++}
++
++/** Returns an error message, or null when the input is acceptable. */
++export function validateExplainInput(input: unknown): string | null {
++  if (typeof input !== 'object' || input === null) return 'Input must be an object.';
++  const { roomLabel, start, end, isAvailable, reasonCode } = input as Record<string, unknown>;
++
++  if (typeof roomLabel !== 'string' || roomLabel.trim() === '') return 'roomLabel is required.';
++  if (roomLabel.length > MAX_LABEL_LENGTH) return 'roomLabel is too long.';
++  if (!LABEL_RE.test(roomLabel)) return 'roomLabel is malformed.';
++
++  for (const [name, value] of [['start', start], ['end', end]] as const) {
++    if (typeof value !== 'string' || value.trim() === '') return `${name} is required.`;
++    if (value.length > MAX_TIME_LENGTH) return `${name} is too long.`;
++    if (!TIME_RE.test(value)) return `${name} is malformed.`;
++  }
++
++  if (typeof isAvailable !== 'boolean') return 'isAvailable must be a boolean.';
++  if (!isReasonCode(reasonCode)) return 'reasonCode is unknown.';
++  if (isAvailable !== (reasonCode === 'AVAILABLE')) return 'isAvailable does not match reasonCode.';
++  return null;
++}
++
++function countSentences(text: string): number {
++  return text.split(/[.!?]+(?:\s+|$)/).filter((s) => s.trim() !== '').length;
++}
++
++// Heuristic (not NLP): catches text that plainly contradicts the deterministic decision.
++const CONTRADICTS_AVAILABLE = /\b(blocked|overlaps?|unavailable|not available|cannot be booked)\b/i;
++const CONTRADICTS_UNAVAILABLE = /\b(is (free|available|open)|can be booked)\b/i;
++
++/** Returns the trimmed explanation, or null when the adapter output is unacceptable. */
++export function validateExplainOutput(output: unknown, reasonCode: ReasonCode): string | null {
++  if (typeof output !== 'object' || output === null) return null;
++  const text = (output as Record<string, unknown>).explanation;
++  if (typeof text !== 'string') return null;
++  const trimmed = text.trim();
++  if (trimmed === '') return null;
++  if (trimmed.length > MAX_EXPLANATION_LENGTH) return null;
++  if (countSentences(trimmed) > MAX_SENTENCES) return null;
++  const contradiction = reasonCode === 'AVAILABLE' ? CONTRADICTS_AVAILABLE : CONTRADICTS_UNAVAILABLE;
++  if (contradiction.test(trimmed)) return null;
++  return trimmed;
++}
++
++const FALLBACK_TEXT: Record<ReasonCode, string> = {
++  AVAILABLE: 'The room has no conflicting booking for the requested time.',
++  INVALID_INPUT: 'The start or end time could not be read. Please enter both times again.',
++  OUT_OF_DAY: 'The requested times must both fall within the same day.',
++  START_NOT_BEFORE_END: 'The start time must be earlier than the end time.',
++  PAST_TIME: 'The requested start time is not after the current time.',
++  TOO_LONG: 'Bookings can be at most 120 minutes long.',
++  BLOCKED: 'This room is currently blocked, so it cannot be booked.',
++  OVERLAP: 'The requested time overlaps an existing booking for this room.',
++};
++
++const GENERIC_FALLBACK = 'No explanation is available for this result.';
++
++/** Deterministic explanation; depends only on the reason code. */
++export function fallbackExplanation(reasonCode: unknown): string {
++  return isReasonCode(reasonCode) ? FALLBACK_TEXT[reasonCode] : GENERIC_FALLBACK;
++}
++
++/** Offline mock adapter: builds the text from `reasonCode` (no network, no key). */
++export const mockAdapter: ExplainAdapter = async ({ roomLabel, start, end, reasonCode }) => {
++  const slot = `${start}\u2013${end}`;
++  const byCode: Record<ReasonCode, string> = {
++    AVAILABLE: `${roomLabel} is free for ${slot}. No existing booking conflicts with that slot.`,
++    INVALID_INPUT: `The times entered for ${roomLabel} could not be understood. Please re-enter the start and end time.`,
++    OUT_OF_DAY: `The slot ${slot} for ${roomLabel} runs outside a single day. Choose times within the same day.`,
++    START_NOT_BEFORE_END: `For ${roomLabel}, the start time must come before the end time. ${slot} does not.`,
++    PAST_TIME: `${slot} for ${roomLabel} starts at or before the current time. Choose a later start.`,
++    TOO_LONG: `${slot} for ${roomLabel} is longer than the 120-minute limit. Choose a shorter slot.`,
++    BLOCKED: `${roomLabel} is currently blocked, so ${slot} cannot be booked there.`,
++    OVERLAP: `${slot} for ${roomLabel} overlaps an existing booking. Back-to-back bookings are fine.`,
++  };
++  return { explanation: byCode[reasonCode] } satisfies ExplainOutput;
++};
++
++export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const timeout = new Promise<never>((_, reject) => {
++    timer = setTimeout(() => reject(new Error('Explanation timed out.')), ms);
++  });
++  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
++}
++
++/**
++ * Never throws and never touches availability. Falls back to the
++ * deterministic text on invalid input, adapter error, timeout or invalid output.
++ */
++export async function explainAvailability(
++  input: unknown,
++  options: { adapter?: ExplainAdapter; timeoutMs?: number } = {},
++): Promise<ExplainResult> {
++  const { adapter = mockAdapter, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
++  const reasonCode = (input as { reasonCode?: unknown } | null)?.reasonCode;
++  const fallback: ExplainResult = { explanation: fallbackExplanation(reasonCode), source: 'fallback' };
++
++  if (validateExplainInput(input) !== null) return fallback;
++
++  const controller = new AbortController();
++  try {
++    const output = await withTimeout(
++      Promise.resolve().then(() => adapter({ ...(input as ExplainInput) }, controller.signal)),
++      timeoutMs,
++    );
++    const explanation = validateExplainOutput(output, (input as ExplainInput).reasonCode);
++    return explanation === null ? fallback : { explanation, source: 'adapter' };
++  } catch {
++    // Timeout and adapter errors both land here: cancel any request still in flight.
++    controller.abort();
++    return fallback;
++  }
++}
++
++/** Builds adapter input from an already-computed deterministic result. */
++export function buildExplainInput(
++  room: Room,
++  start: string,
++  end: string,
++  result: CheckResult,
++): ExplainInput {
++  return {
++    roomLabel: room.name,
++    start,
++    end,
++    isAvailable: result.available,
++    reasonCode: result.code,
++  };
++}
+diff --git a/sm-original/Smart-Campus-main/src/index.css b/Smart-Campus-main/src/index.css
+index 4f01a63..5542cf6 100644
+--- a/sm-original/Smart-Campus-main/src/index.css
++++ b/Smart-Campus-main/src/index.css
+@@ -544,3 +544,43 @@ body {
+   .app-header { padding: 2rem 2rem; }
+   .header-content h1 { font-size: 1.75rem; }
+ }
++
++/* Explain availability (optional, visually separate from booking status) */
++.explain-section { margin-bottom: 1rem; }
++
++.btn-explain {
++  padding: 0.5rem 0.9rem;
++  border: 1px dashed var(--border-strong);
++  border-radius: var(--radius-sm);
++  background: var(--surface);
++  color: var(--text-muted);
++  font-size: 0.82rem;
++  font-weight: 600;
++  font-family: inherit;
++  cursor: pointer;
++}
++
++.btn-explain:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
++.btn-explain:disabled { cursor: progress; opacity: 0.7; }
++
++.explain-panel {
++  padding: 0.7rem 0.9rem;
++  border: 1px dashed var(--border-strong);
++  border-radius: var(--radius-sm);
++  background: var(--surface-alt);
++}
++
++.explain-label {
++  font-size: 0.7rem;
++  font-weight: 600;
++  text-transform: uppercase;
++  letter-spacing: 0.04em;
++  color: var(--text-light);
++  margin-bottom: 0.3rem;
++}
++
++.explain-text {
++  font-size: 0.85rem;
++  color: var(--text-muted);
++  line-height: 1.4;
++}

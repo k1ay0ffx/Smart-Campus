@@ -27,7 +27,8 @@ export interface ExplainOutput {
   explanation: string;
 }
 
-export type ExplainAdapter = (input: ExplainInput) => Promise<unknown>;
+/** `signal` is aborted on timeout/error; a real adapter should pass it to `fetch` to cancel the request. */
+export type ExplainAdapter = (input: ExplainInput, signal?: AbortSignal) => Promise<unknown>;
 
 export interface ExplainResult {
   explanation: string;
@@ -83,8 +84,26 @@ function countSentences(text: string): number {
   return text.split(/[.!?]+(?:\s+|$)/).filter((s) => s.trim() !== '').length;
 }
 
-/** Returns the trimmed explanation, or null when the adapter output is unacceptable. */
-export function validateExplainOutput(output: unknown): string | null {
+// Heuristic (not NLP): catches text that plainly contradicts the deterministic decision.
+const CONTRADICTS_AVAILABLE = /\b(blocked|overlaps?|unavailable|not available|cannot be booked)\b/i;
+const CONTRADICTS_UNAVAILABLE = /\b(is (free|available|open)|can be booked)\b/i;
+
+const MAX_BOOKING_MINUTES = 120;
+
+function numbersIn(text: string): number[] {
+  return (text.match(/\d+/g) ?? []).map(Number);
+}
+
+/**
+ * Returns the trimmed explanation, or null when the adapter output is unacceptable.
+ * When `facts` is given, any number in the text that is not in the label, start, end
+ * or the booking limit is treated as invented and rejected.
+ */
+export function validateExplainOutput(
+  output: unknown,
+  reasonCode: ReasonCode,
+  facts?: ExplainInput,
+): string | null {
   if (typeof output !== 'object' || output === null) return null;
   const text = (output as Record<string, unknown>).explanation;
   if (typeof text !== 'string') return null;
@@ -92,11 +111,22 @@ export function validateExplainOutput(output: unknown): string | null {
   if (trimmed === '') return null;
   if (trimmed.length > MAX_EXPLANATION_LENGTH) return null;
   if (countSentences(trimmed) > MAX_SENTENCES) return null;
+  const contradiction = reasonCode === 'AVAILABLE' ? CONTRADICTS_AVAILABLE : CONTRADICTS_UNAVAILABLE;
+  if (contradiction.test(trimmed)) return null;
+  if (facts) {
+    const allowed = new Set([
+      ...numbersIn(facts.roomLabel),
+      ...numbersIn(facts.start),
+      ...numbersIn(facts.end),
+      MAX_BOOKING_MINUTES,
+    ]);
+    if (numbersIn(trimmed).some((n) => !allowed.has(n))) return null;
+  }
   return trimmed;
 }
 
 const FALLBACK_TEXT: Record<ReasonCode, string> = {
-  AVAILABLE: 'The room has no conflicting booking for the requested time and is not blocked.',
+  AVAILABLE: 'The room has no conflicting booking for the requested time.',
   INVALID_INPUT: 'The start or end time could not be read. Please enter both times again.',
   OUT_OF_DAY: 'The requested times must both fall within the same day.',
   START_NOT_BEFORE_END: 'The start time must be earlier than the end time.',
@@ -151,14 +181,17 @@ export async function explainAvailability(
 
   if (validateExplainInput(input) !== null) return fallback;
 
+  const controller = new AbortController();
   try {
     const output = await withTimeout(
-      Promise.resolve().then(() => adapter({ ...(input as ExplainInput) })),
+      Promise.resolve().then(() => adapter({ ...(input as ExplainInput) }, controller.signal)),
       timeoutMs,
     );
-    const explanation = validateExplainOutput(output);
+    const explanation = validateExplainOutput(output, (input as ExplainInput).reasonCode, input as ExplainInput);
     return explanation === null ? fallback : { explanation, source: 'adapter' };
   } catch {
+    // Timeout and adapter errors both land here: cancel any request still in flight.
+    controller.abort();
     return fallback;
   }
 }

@@ -41,7 +41,9 @@ export function ExplainAvailability({ room, startTime, endTime, result }: Explai
       )}
       {explained && (
         <div className="explain-panel" role="note">
-          <p className="explain-label">AI-generated explanation — not a confirmed booking status</p>
+          <p className="explain-label">
+            {explained.source === 'adapter' ? 'AI-generated explanation' : 'Standard explanation'} — not a confirmed booking status
+          </p>
           <p className="explain-text">{explained.explanation}</p>
         </div>
       )}
