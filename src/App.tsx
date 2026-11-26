@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { rooms } from './data';
 import { minutesToLabel } from './availability';
+import { REFERENCE_TIME } from './validation';
 import { RoomCard } from './RoomCard';
 import { AvailabilityChecker } from './AvailabilityChecker';
 
@@ -9,7 +10,7 @@ export function App() {
   const [search, setSearch] = useState('');
   const [building, setBuilding] = useState('All');
 
-  const currentTime = 600; // 10:00 AM — fictional "current time" for the demo
+  const currentTime = REFERENCE_TIME; // Fixed fictional reference time for the demo
 
   const buildings = useMemo(() => {
     const set = new Set(rooms.map((r) => r.building));

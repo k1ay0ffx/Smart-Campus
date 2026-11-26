@@ -360,7 +360,8 @@ body {
 .checker-hint strong { color: var(--text); }
 
 .checker-form {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.75fr) minmax(0, 0.75fr);
   gap: 0.75rem;
   margin-bottom: 0.5rem;
 }
@@ -379,6 +380,9 @@ body {
 }
 
 .form-field input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 0.6rem 0.7rem;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -399,6 +403,17 @@ body {
   font-size: 0.72rem;
   color: var(--text-light);
   margin-bottom: 1rem;
+}
+
+.form-error {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-sm);
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 0.78rem;
+  line-height: 1.4;
 }
 
 .checker-actions {
@@ -495,6 +510,13 @@ body {
   line-height: 1.45;
 }
 
+.result-code {
+  margin-top: 0.35rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 /* Existing bookings list */
 .existing-bookings {
   border-top: 1px solid var(--border);
@@ -514,6 +536,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.75rem;
   padding: 0.45rem 0;
   border-bottom: 1px solid var(--surface-hover);
 }
@@ -527,7 +550,15 @@ body {
 }
 
 .booking-by {
+  max-width: 55%;
   font-size: 0.75rem;
+  color: var(--text-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.no-bookings {
+  font-size: 0.78rem;
   color: var(--text-muted);
 }
 
@@ -543,6 +574,24 @@ body {
 @media (min-width: 768px) {
   .app-header { padding: 2rem 2rem; }
   .header-content h1 { font-size: 1.75rem; }
+}
+
+@media (max-width: 520px) {
+  .layout { padding: 1rem 0.75rem; }
+  .checker-panel { padding: 1rem; }
+  .checker-form { grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+  .checker-actions { flex-direction: column; }
+  .btn-check, .btn-reset { width: 100%; }
+  .result-banner { padding: 0.75rem; }
+  .result-banner > div { min-width: 0; }
+  .booking-row { align-items: flex-start; flex-wrap: wrap; }
+  .booking-by { max-width: 100%; text-align: left; }
+}
+
+@media (max-width: 380px) {
+  .checker-title { font-size: 1rem; }
+  .checker-hint { font-size: 0.72rem; }
+  .result-banner { gap: 0.5rem; }
 }
 
 /* Explain availability (optional, visually separate from booking status) */
@@ -571,11 +620,11 @@ body {
 }
 
 .explain-label {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--text-light);
+  color: var(--text-muted);
   margin-bottom: 0.3rem;
 }
 

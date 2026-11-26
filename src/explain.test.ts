@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { rooms } from './data';
 import type { Room } from './data';
 import { checkAvailability } from './availability';
+import type { ReasonCode } from './availability';
 import type { ExplainInput } from './explain';
 import {
   buildExplainInput,
@@ -114,15 +115,15 @@ describe('explain — input validation', () => {
 
 describe('explain — output validation', () => {
   it('accepts a short explanation of up to 2 sentences', () => {
-    expect(validateExplainOutput({ explanation: ' One. Two. ' })).toBe('One. Two.');
+    expect(validateExplainOutput({ explanation: ' One. Two. ' }, 'AVAILABLE')).toBe('One. Two.');
   });
 
   it('rejects non-string, empty, >2 sentences and over-long output', () => {
-    expect(validateExplainOutput({ explanation: 42 })).toBeNull();
-    expect(validateExplainOutput({ explanation: '  ' })).toBeNull();
-    expect(validateExplainOutput('plain string')).toBeNull();
-    expect(validateExplainOutput({ explanation: 'One. Two. Three.' })).toBeNull();
-    expect(validateExplainOutput({ explanation: 'a'.repeat(MAX_EXPLANATION_LENGTH + 1) })).toBeNull();
+    expect(validateExplainOutput({ explanation: 42 }, 'AVAILABLE')).toBeNull();
+    expect(validateExplainOutput({ explanation: '  ' }, 'AVAILABLE')).toBeNull();
+    expect(validateExplainOutput('plain string', 'AVAILABLE')).toBeNull();
+    expect(validateExplainOutput({ explanation: 'One. Two. Three.' }, 'AVAILABLE')).toBeNull();
+    expect(validateExplainOutput({ explanation: 'a'.repeat(MAX_EXPLANATION_LENGTH + 1) }, 'AVAILABLE')).toBeNull();
   });
 
   it('invalid adapter output falls back', async () => {
@@ -134,8 +135,99 @@ describe('explain — output validation', () => {
     const codes = ['AVAILABLE', 'INVALID_INPUT', 'OUT_OF_DAY', 'START_NOT_BEFORE_END', 'PAST_TIME', 'TOO_LONG', 'BLOCKED', 'OVERLAP'] as const;
     for (const reasonCode of codes) {
       const input = { ...validInput, reasonCode, isAvailable: reasonCode === 'AVAILABLE', roomLabel: 'A'.repeat(40) };
-      expect(validateExplainOutput(await mockAdapter(input))).not.toBeNull();
-      expect(validateExplainOutput({ explanation: fallbackExplanation(reasonCode) })).not.toBeNull();
+      expect(validateExplainOutput(await mockAdapter(input), reasonCode)).not.toBeNull();
+      expect(validateExplainOutput({ explanation: fallbackExplanation(reasonCode) }, reasonCode)).not.toBeNull();
+    }
+  });
+});
+
+describe('explain — contradiction check', () => {
+  it('rejects text that says unavailable/blocked/overlap for an AVAILABLE decision', () => {
+    for (const text of [
+      'The room is blocked.',
+      'This slot overlaps another booking.',
+      'The room is unavailable.',
+      'The room is not available.',
+      'The room cannot be booked.',
+    ]) {
+      expect(validateExplainOutput({ explanation: text }, 'AVAILABLE')).toBeNull();
+    }
+    expect(validateExplainOutput({ explanation: 'The room is free for that slot.' }, 'AVAILABLE')).not.toBeNull();
+  });
+
+  it('rejects text that says free/available/open/can be booked for every non-AVAILABLE code', () => {
+    const codes = ['INVALID_INPUT', 'OUT_OF_DAY', 'START_NOT_BEFORE_END', 'PAST_TIME', 'TOO_LONG', 'BLOCKED', 'OVERLAP'] as const;
+    for (const code of codes) {
+      for (const text of ['The room is available.', 'The room is free.', 'The room is open.', 'It can be booked.']) {
+        expect(validateExplainOutput({ explanation: text }, code)).toBeNull();
+      }
+      expect(validateExplainOutput({ explanation: 'The room is not available.' }, code)).not.toBeNull();
+    }
+  });
+
+  it('a contradicting adapter output for BLOCKED falls back to the deterministic text', async () => {
+    const blocked: ExplainInput = { ...validInput, isAvailable: false, reasonCode: 'BLOCKED' };
+    const out = await explainAvailability(blocked, { adapter: async () => ({ explanation: 'The room is available.' }) });
+    expect(out).toEqual({ explanation: fallbackExplanation('BLOCKED'), source: 'fallback' });
+  });
+
+  it('a contradicting adapter output for AVAILABLE falls back to the deterministic text', async () => {
+    const out = await explainAvailability(validInput, { adapter: async () => ({ explanation: 'The room is blocked.' }) });
+    expect(out).toEqual({ explanation: fallbackExplanation('AVAILABLE'), source: 'fallback' });
+  });
+
+  it('mockAdapter output is accepted (source === adapter) for every ReasonCode', async () => {
+    const codes: ReasonCode[] = ['AVAILABLE', 'INVALID_INPUT', 'OUT_OF_DAY', 'START_NOT_BEFORE_END', 'PAST_TIME', 'TOO_LONG', 'BLOCKED', 'OVERLAP'];
+    for (const reasonCode of codes) {
+      const input: ExplainInput = { ...validInput, reasonCode, isAvailable: reasonCode === 'AVAILABLE' };
+      const out = await explainAvailability(input);
+      expect(out.source, reasonCode).toBe('adapter');
+    }
+  });
+});
+
+describe('explain — invented numbers', () => {
+  const facts: ExplainInput = {
+    roomLabel: 'A-101',
+    start: '13:20',
+    end: '14:00',
+    isAvailable: false,
+    reasonCode: 'OVERLAP',
+  };
+
+  it('rejects numbers the checker never supplied', () => {
+    const text = 'Dr. Smith holds it from 3:00 PM to 5:00 PM.';
+    expect(validateExplainOutput({ explanation: text }, 'OVERLAP', facts)).toBeNull();
+  });
+
+  it('accepts text that uses only the supplied label, times and 120', () => {
+    const text = 'A-101 from 13:20 to 14:00 overlaps a booking; the limit is 120 minutes.';
+    expect(validateExplainOutput({ explanation: text }, 'OVERLAP', facts)).toBe(text);
+  });
+
+  it('compares numbers numerically, so leading zeros are equal', () => {
+    const f: ExplainInput = { ...facts, start: '09:30', end: '10:00' };
+    expect(validateExplainOutput({ explanation: 'Starts at 9:30.' }, 'OVERLAP', f)).not.toBeNull();
+    expect(validateExplainOutput({ explanation: 'Starts at 09:30.' }, 'OVERLAP', { ...f, start: '9:30' })).not.toBeNull();
+  });
+
+  it('skips the number check when facts are omitted', () => {
+    expect(validateExplainOutput({ explanation: 'At 3:00 PM it is held.' }, 'OVERLAP')).not.toBeNull();
+  });
+
+  it('explainAvailability falls back when the adapter invents numbers', async () => {
+    const out = await explainAvailability(facts, {
+      adapter: async () => ({ explanation: 'Dr. Smith holds it from 3:00 PM to 5:00 PM.' }),
+    });
+    expect(out).toEqual({ explanation: fallbackExplanation('OVERLAP'), source: 'fallback' });
+  });
+
+  it('mockAdapter output passes for all 8 reason codes with A-101, 13:20, 14:00', async () => {
+    const codes: ReasonCode[] = ['AVAILABLE', 'INVALID_INPUT', 'OUT_OF_DAY', 'START_NOT_BEFORE_END', 'PAST_TIME', 'TOO_LONG', 'BLOCKED', 'OVERLAP'];
+    for (const reasonCode of codes) {
+      const input: ExplainInput = { ...facts, reasonCode, isAvailable: reasonCode === 'AVAILABLE' };
+      const out = await explainAvailability(input);
+      expect(out.source, reasonCode).toBe('adapter');
     }
   });
 });
@@ -160,5 +252,29 @@ describe('explain — adapter failure and timeout', () => {
     const out = await explainAvailability(overlapInput, { adapter: never, timeoutMs: 20 });
     expect(out).toEqual({ explanation: fallbackExplanation('OVERLAP'), source: 'fallback' });
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('aborts the adapter signal on timeout and returns the fallback', async () => {
+    let seen: AbortSignal | undefined;
+    const adapter = (_input: ExplainInput, signal?: AbortSignal) => {
+      seen = signal;
+      return new Promise<never>(() => {});
+    };
+    const out = await explainAvailability(overlapInput, { adapter, timeoutMs: 20 });
+    expect(seen).toBeDefined();
+    expect(seen!.aborted).toBe(true);
+    expect(out).toEqual({ explanation: fallbackExplanation('OVERLAP'), source: 'fallback' });
+  });
+
+  it('does not abort the signal on a fast success', async () => {
+    let seen: AbortSignal | undefined;
+    const adapter = async (input: ExplainInput, signal?: AbortSignal) => {
+      seen = signal;
+      return mockAdapter(input);
+    };
+    const out = await explainAvailability(overlapInput, { adapter, timeoutMs: 1000 });
+    expect(seen).toBeDefined();
+    expect(seen!.aborted).toBe(false);
+    expect(out.source).toBe('adapter');
   });
 });
