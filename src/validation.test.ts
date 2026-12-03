@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { rooms } from './data';
+import { checkAvailability } from './logic';
 import { validateInput, REFERENCE_TIME } from './validation';
 
 const NOW = REFERENCE_TIME;
@@ -35,5 +37,25 @@ describe('duration validation boundaries (regression for #3, #4)', () => {
     const result = validateInput(START, NaN, NOW);
     expect(result.reasonCode).toBe('INVALID_DURATION');
     expect(result.message).not.toContain('NaN');
+  });
+});
+
+describe('checkAvailability with 121 minutes (AC2, AC5, AC6)', () => {
+  it('is not available, shows the new message and leaves bookings unchanged', () => {
+    const room = rooms.find((r) => r.name === 'A-101')!;
+    const before = JSON.parse(JSON.stringify(room.bookings));
+
+    const result = checkAvailability(
+      { startTime: START, durationMinutes: 121 },
+      room.bookings,
+      false,
+      NOW,
+    );
+
+    expect(result.available).toBe(false);
+    expect(result.reasonCode).toBe('INVALID_DURATION');
+    expect(result.message).toContain('between 1 and 120');
+    expect(result.message).toContain('121');
+    expect(room.bookings).toEqual(before);
   });
 });
