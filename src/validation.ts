@@ -1,6 +1,7 @@
 export const REFERENCE_DATE = '2026-11-26';
 export const REFERENCE_TIME = 600; // 10:00 AM, in minutes after midnight
 export const REFERENCE_MOMENT = `${REFERENCE_DATE}T10:00`;
+export const MAX_DURATION_MINUTES = 120;
 
 export type SpecReasonCode = 'OK' | 'PAST_START' | 'INVALID_DURATION' | 'ROOM_BLOCKED' | 'OVERLAP';
 
@@ -44,14 +45,18 @@ export function validateInput(
     };
   }
 
-  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes > 120) {
+  if (
+    !Number.isFinite(durationMinutes)
+    || durationMinutes <= 0
+    || durationMinutes > MAX_DURATION_MINUTES
+  ) {
     return {
       valid: false,
       reasonCode: 'INVALID_DURATION',
       message:
-        durationMinutes > 120
-          ? `Duration must be between 1 and 120 minutes. You entered ${durationMinutes} minutes.`
-          : 'Duration must be greater than 0 and no more than 120 minutes.',
+        durationMinutes > MAX_DURATION_MINUTES
+          ? `Duration must be between 1 and ${MAX_DURATION_MINUTES} minutes. You entered ${durationMinutes} minutes.`
+          : `Duration must be greater than 0 and no more than ${MAX_DURATION_MINUTES} minutes.`,
     };
   }
 
