@@ -2,9 +2,22 @@
 
 A small React and TypeScript application for checking whether one fictional campus room is available for a requested start time and duration. Availability is deterministic and read-only: the app does not create bookings, require login, use a backend, or mutate the fixture data.
 
+## Requirements
+
+- Node.js 20 or newer and npm
+- Git
+
 ## Run locally
 
 Install dependencies:
+
+
+Clone the repository:
+
+```bash
+git clone https://github.com/k1ay0ffx/Smart-Campus.git
+cd Smart-Campus
+```
 
 ```bash
 npm install
@@ -32,6 +45,7 @@ Run the full test suite with:
 ```bash
 npm test
 ```
+To run the tests once (for CI or evidence logs): `npm test -- --run`
 
 The suite covers the existing availability regression tests, the explanation adapter, the pure validation/calculation layers, and the eight cases in `SPEC.md`.
 
@@ -65,6 +79,22 @@ The implementation is organized into three main layers:
 3. **UI:** React components read form values, call the pure functions, and render the decision and feedback.
 
 `SPEC.md` is the shared, technology-neutral contract for this implementation and a future low-code implementation. It defines the user story, acceptance criteria, fixture data, reason codes, check order, overlap formula and test cases.
+
+## Team workflow
+
+1. Every change starts with a GitHub issue (problem, expected behavior, acceptance criteria).
+2. Work in a feature branch, e.g. `fix/duration-feedback` or `test/duration-121`.
+3. Commit messages reference the issue, e.g. `Improve duration validation message (#1)`.
+4. Open a pull request into `main`, link the issue and attach test evidence.
+5. Merge only after tests pass and a teammate approves. Authors never approve their own PRs.
+6. Nobody pushes directly to `main`.
+
+## Team
+
+| Member | Role |
+|---|---|
+| Atamuratov Nursultan | Author: repository setup, fix, pull request |
+| Dyussembaikyzy Azhar  | Reviewer: issues, tests, code review |
 
 ## Security and data notes
 
