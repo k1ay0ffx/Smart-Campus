@@ -48,7 +48,10 @@ export function validateInput(
     return {
       valid: false,
       reasonCode: 'INVALID_DURATION',
-      message: 'Duration must be greater than 0 and no more than 120 minutes.',
+      message:
+        durationMinutes > 120
+          ? `Duration must be between 1 and 120 minutes. You entered ${durationMinutes} minutes.`
+          : 'Duration must be greater than 0 and no more than 120 minutes.',
     };
   }
 
